@@ -75,6 +75,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		return;
 	}
 	img = disp.image;
+	img.flush(Draw->Flushoff);
 	font = Font.open(disp, "*default*");
 	initcolors();
 
@@ -117,6 +118,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	}
 
 	killpid(kbdpid);
+	img.flush(Draw->Flushon);
 	cols = nil;
 	font = nil;
 	img = nil;
@@ -236,24 +238,20 @@ drawcell(x, y: int)
 	c := board[y][x];
 
 	if(c.state == UNOPEN){
-		img.draw(r, cols[C_CLOSED], nil, (0, 0));
-		img.draw(Rect((px, py), (px+CELL, py+1)), cols[C_LIGHT], nil, (0, 0));
-		img.draw(Rect((px, py), (px+1, py+CELL)), cols[C_LIGHT], nil, (0, 0));
-		img.draw(Rect((px, py+CELL-1), (px+CELL, py+CELL)), cols[C_DARK], nil, (0, 0));
-		img.draw(Rect((px+CELL-1, py), (px+CELL, py+CELL)), cols[C_DARK], nil, (0, 0));
+		img.draw(r, cols[C_DARK], nil, (0, 0));
+		img.draw(Rect((px, py), (px+CELL-1, py+CELL-1)), cols[C_LIGHT], nil, (0, 0));
+		img.draw(Rect((px+1, py+1), (px+CELL-1, py+CELL-1)), cols[C_CLOSED], nil, (0, 0));
 	} else if(c.state == FLAGGED){
-		img.draw(r, cols[C_FLAG], nil, (0, 0));
-		img.draw(Rect((px, py+CELL-1), (px+CELL, py+CELL)), cols[C_DARK], nil, (0, 0));
-		img.draw(Rect((px+CELL-1, py), (px+CELL, py+CELL)), cols[C_DARK], nil, (0, 0));
+		img.draw(r, cols[C_DARK], nil, (0, 0));
+		img.draw(Rect((px, py), (px+CELL-1, py+CELL-1)), cols[C_FLAG], nil, (0, 0));
 		img.text((px+4, py+1), cols[C_BG], (0, 0), font, "F");
 	} else {
 		if(c.mine){
 			img.draw(r, cols[C_MINE], nil, (0, 0));
 			img.text((px+3, py+1), cols[C_TEXT], (0, 0), font, "*");
 		} else {
-			img.draw(r, cols[C_OPEN], nil, (0, 0));
-			img.draw(Rect((px, py+CELL-1), (px+CELL, py+CELL)), cols[C_BG], nil, (0, 0));
-			img.draw(Rect((px+CELL-1, py), (px+CELL, py+CELL)), cols[C_BG], nil, (0, 0));
+			img.draw(r, cols[C_BG], nil, (0, 0));
+			img.draw(Rect((px, py), (px+CELL-1, py+CELL-1)), cols[C_OPEN], nil, (0, 0));
 			if(c.adj > 0){
 				ci := C_N4;
 				case c.adj {

@@ -69,6 +69,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		return;
 	}
 	img = disp.image;
+	img.flush(Draw->Flushoff);
 	font = Font.open(disp, "*default*");
 	initcolors();
 
@@ -126,6 +127,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 
 	killpid(tpid);
 	killpid(kbdpid);
+	img.flush(Draw->Flushon);
 	cols = nil;
 	font = nil;
 	img = nil;
@@ -194,15 +196,11 @@ drawcell(p: Point, ci: int)
 {
 	px := OX + p.x * CELL;
 	py := OY + p.y * CELL;
-	r := Rect((px, py), (px + CELL, py + CELL));
 	if(ci == C_FIELD){
-		img.draw(r, cols[C_FIELD], nil, (0, 0));
+		img.draw(Rect((px, py), (px + CELL, py + CELL)), cols[C_FIELD], nil, (0, 0));
 	} else if(ci == C_FOOD){
-		img.draw(r, cols[C_FIELD], nil, (0, 0));
 		img.draw(Rect((px+1, py+1), (px+CELL-1, py+CELL-1)), cols[C_FOOD], nil, (0, 0));
-		img.draw(Rect((px+2, py+2), (px+4, py+4)), cols[C_HI], nil, (0, 0));
 	} else {
-		img.draw(r, cols[C_FIELD], nil, (0, 0));
 		img.draw(Rect((px, py), (px+CELL-1, py+CELL-1)), cols[ci], nil, (0, 0));
 	}
 }

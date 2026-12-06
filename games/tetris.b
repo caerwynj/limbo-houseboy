@@ -142,6 +142,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		return;
 	}
 	img = disp.image;
+	img.flush(Draw->Flushoff);
 	font = Font.open(disp, "*default*");
 	initcolors();
 
@@ -185,34 +186,40 @@ init(ctxt: ref Draw->Context, nil: list of string)
 				break;
 			case ch {
 			Left or 'z' =>
-				movepiece(-1, 0);
+				if(movepiece(-1, 0))
+					img.flush(Draw->Flushnow);
 			Right or 'c' =>
-				movepiece(1, 0);
+				if(movepiece(1, 0))
+					img.flush(Draw->Flushnow);
 			Down =>
 				if(movepiece(0, 1))
 					score++;
 				else
 					lockpiece();
 				drawhud();
-				disp.image.flush(Draw->Flushnow);
+				img.flush(Draw->Flushnow);
 			Up or ' ' =>
 				harddrop();
+				img.flush(Draw->Flushnow);
 			'a' or 'x' =>
-				rotatepiece(1);
+				if(rotatepiece(1))
+					img.flush(Draw->Flushnow);
 			'b' =>
-				rotatepiece(-1);
+				if(rotatepiece(-1))
+					img.flush(Draw->Flushnow);
 			}
 		<-tickc =>
 			if(!paused && !gameover){
 				if(!movepiece(0, 1))
 					lockpiece();
-				disp.image.flush(Draw->Flushnow);
+				img.flush(Draw->Flushnow);
 			}
 		}
 	}
 
 	killpid(tpid);
 	killpid(kbdpid);
+	img.flush(Draw->Flushon);
 	cols = nil;
 	font = nil;
 	img = nil;
@@ -290,14 +297,10 @@ drawcell(x, y, col: int)
 		return;
 	px := BX + x*CELL;
 	py := BY + y*CELL;
-	r := Rect((px, py), (px + CELL, py + CELL));
 	if(col == 0){
-		img.draw(r, cols[C_WELL], nil, (0, 0));
-		img.draw(Rect((px, py), (px + 1, py + 1)), cols[C_GRID], nil, (0, 0));
+		img.draw(Rect((px, py), (px + CELL, py + CELL)), cols[C_WELL], nil, (0, 0));
 	} else {
-		img.draw(r, cols[col], nil, (0, 0));
-		img.draw(Rect((px + CELL - 1, py), (px + CELL, py + CELL)), cols[C_WELL], nil, (0, 0));
-		img.draw(Rect((px, py + CELL - 1), (px + CELL, py + CELL)), cols[C_WELL], nil, (0, 0));
+		img.draw(Rect((px, py), (px + CELL - 1, py + CELL - 1)), cols[col], nil, (0, 0));
 	}
 }
 
@@ -354,9 +357,11 @@ drawstatus()
 
 redrawboard()
 {
+	img.draw(Rect((BX, BY), (BX + BOARDW*CELL, BY + BOARDH*CELL)), cols[C_WELL], nil, (0, 0));
 	for(y := 0; y < BOARDH; y++)
 		for(x := 0; x < BOARDW; x++)
-			drawcell(x, y, board[y][x]);
+			if(board[y][x] != 0)
+				drawcell(x, y, board[y][x]);
 }
 
 canmove(pc: Piece, p: Point): int
@@ -380,11 +385,10 @@ movepiece(dx, dy: int): int
 	drawpiece(curr, pos, 1);
 	pos = np;
 	drawpiece(curr, pos, 0);
-	disp.image.flush(Draw->Flushnow);
 	return 1;
 }
 
-rotatepiece(dir: int)
+rotatepiece(dir: int): int
 {
 	nrots := len shapes[curr.shape].coords;
 	np := Piece(curr.shape, (curr.rot + dir + nrots) % nrots);
@@ -397,10 +401,10 @@ rotatepiece(dir: int)
 			curr = np;
 			pos = npos;
 			drawpiece(curr, pos, 0);
-			disp.image.flush(Draw->Flushnow);
-			return;
+			return 1;
 		}
 	}
+	return 0;
 }
 
 harddrop()
@@ -412,7 +416,6 @@ harddrop()
 	}
 	drawpiece(curr, pos, 0);
 	lockpiece();
-	disp.image.flush(Draw->Flushnow);
 }
 
 lockpiece()
