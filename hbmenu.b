@@ -4,10 +4,10 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Display, Rect: import draw;
+	Display, Image, Font, Rect: import draw;
 include "tk.m";
 	tk: Tk;
-include "sh.m";
+include "hbgame.m";
 include "keyboard.m";
 include "daytime.m";
 	daytime: Daytime;
@@ -122,6 +122,8 @@ init(nil: ref Draw->Context, nil: list of string)
 	sel := 0;
 	theme := 0;
 	btntest := 0;
+	gamefont: ref Font;
+	gamepal: array of ref Image;
 	applytheme(top, theme, menu, sel);
 	tkcmd(top, "update");
 
@@ -238,18 +240,21 @@ init(nil: ref Draw->Context, nil: list of string)
 				}
 			} else {
 				if(sel < len GAME_PATHS){
-					# Hand off /dev/keyboard exclusively to the game
-					killpid(kbdpid);
-					kfd = nil;
-					gerr := launchgame(display, GAME_PATHS[sel]);
-					# Reclaim /dev/keyboard and force full Tk redraw
-					kfd = openkbd();
-					if(kfd == nil){
-						killpid(wreqpid);
-						return;
+					# Allocate shared font & 24-color palette ONCE for the whole session
+					gerr: string;
+					if(gamefont == nil){
+						gamefont = Font.open(display, "*default*");
+						if(gamefont == nil)
+							gerr = sys->sprint("Font err: %r");
 					}
-					spawn kbdreader(kfd, keyc, kpidc);
-					kbdpid = <-kpidc;
+					if(gerr == nil && gamepal == nil){
+						gamepal = allocpal(display);
+						if(gamepal == nil)
+							gerr = sys->sprint("Pal err: %r");
+					}
+					if(gerr == nil)
+						gerr = launchgame(display, gamefont, gamepal, keyc, GAME_PATHS[sel]);
+					# Force full Tk redraw using the same persistent /dev/keyboard reader
 					tkcmd(top, ". configure -bg #000000");
 					tkcmd(top, ".f configure -bg #000000");
 					applytheme(top, theme, menu, sel);
@@ -285,29 +290,75 @@ curitems(menu: int): array of string
 	return MAIN_ITEMS;
 }
 
-launchgame(display: ref Display, path: string): string
+allocpal(disp: ref Display): array of ref Image
 {
-	mod := load Command path;
-	if(mod == nil)
-		return sys->sprint("Load err: %r");
+	rgba := array[Hbgame->NPAL] of {
+		Hbgame->P_BLACK		=> int 16r0A0E14FF,
+		Hbgame->P_DARKBG	=> int 16r161E28FF,
+		Hbgame->P_HUD		=> int 16r1A1820FF,
+		Hbgame->P_SLATE		=> int 16r384858FF,
+		Hbgame->P_STEEL		=> int 16r687C8CFF,
+		Hbgame->P_SILVER	=> int 16rA8B8C4FF,
+		Hbgame->P_WHITE		=> int 16rF0F4F8FF,
 
-	ctxt := ref Draw->Context(display, nil, nil);
-	done := chan of int;
-	spawn runchild(mod, ctxt, path :: nil, done);
-	<-done;
-	return nil;
+		Hbgame->P_RED		=> int 16rEE3333FF,
+		Hbgame->P_CRIMSON	=> int 16rB83844FF,
+		Hbgame->P_ORANGE	=> int 16rFF8822FF,
+		Hbgame->P_YELLOW	=> int 16rFFEE38FF,
+		Hbgame->P_GOLD		=> int 16rD4B878FF,
+		Hbgame->P_TAN		=> int 16rA88450FF,
+		Hbgame->P_WOOD		=> int 16r7C5430FF,
+		Hbgame->P_BROWN		=> int 16r4E3018FF,
+		Hbgame->P_SKIN		=> int 16rF8C890FF,
+
+		Hbgame->P_LIME		=> int 16r60FF78FF,
+		Hbgame->P_GREEN		=> int 16r28C048FF,
+		Hbgame->P_FOREST	=> int 16r386830FF,
+		Hbgame->P_CYAN		=> int 16r38E8F8FF,
+		Hbgame->P_SKY		=> int 16r60B4F0FF,
+		Hbgame->P_BLUE		=> int 16r3070D8FF,
+		Hbgame->P_NAVY		=> int 16r183454FF,
+		Hbgame->P_VIOLET	=> int 16rCC66FFFF,
+	};
+	pal := array[Hbgame->NPAL] of ref Image;
+	r := Rect((0, 0), (1, 1));
+	chans := disp.image.chans;
+	for(i := 0; i < Hbgame->NPAL; i++){
+		pal[i] = disp.newimage(r, chans, 1, rgba[i]);
+		if(pal[i] == nil){
+			sys->fprint(sys->fildes(2), "hbmenu: pal[%d] alloc failed: %r\n", i);
+			return nil;
+		}
+	}
+	return pal;
 }
 
-runchild(mod: Command, ctxt: ref Draw->Context, args: list of string, done: chan of int)
+launchgame(display: ref Display, font: ref Font, pal: array of ref Image, keyc: chan of int, path: string): string
 {
-	sys->pctl(Sys->NEWPGRP, nil);
-	{
-		mod->init(ctxt, args);
-	} exception {
-	* =>
-		;
+	mod := load Hbgame path;
+	if(mod == nil){
+		e := sys->sprint("Load err: %r");
+		sys->fprint(sys->fildes(2), "hbmenu: %s (%s)\n", e, path);
+		return e;
 	}
-	done <-= 1;
+
+	done := chan of string;
+	spawn runchild(mod, display, font, pal, keyc, done);
+	return <-done;
+}
+
+runchild(mod: Hbgame, display: ref Display, font: ref Font, pal: array of ref Image, keyc: chan of int, done: chan of string)
+{
+	err: string;
+	{
+		mod->run(display, font, pal, keyc);
+	} exception e {
+	"*" =>
+		err = "Err: " + e;
+		sys->fprint(sys->fildes(2), "hbmenu: game exception: %s\n", e);
+	}
+	display.image.flush(Draw->Flushon);
+	done <-= err;
 }
 
 wreqdrain(top: ref Tk->Toplevel, display: ref Display, pidc: chan of int)

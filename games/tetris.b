@@ -13,10 +13,12 @@ include "rand.m";
 	rand: Rand;
 include "daytime.m";
 	daytime: Daytime;
+include "hbgame.m";
 
 Tetris: module
 {
-	init: fn(ctxt: ref Draw->Context, argv: list of string);
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+	run:	fn(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int);
 };
 
 BOARDW: con 10;
@@ -117,10 +119,48 @@ init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
+	if(draw == nil){
+		sys->fprint(sys->fildes(2), "tetris: cannot load Draw: %r\n");
+		return;
+	}
+	d: ref Display;
+	if(ctxt != nil && ctxt.display != nil)
+		d = ctxt.display;
+	else {
+		d = Display.allocate(nil);
+		if(d == nil)
+			d = Display.allocate("/mnt/term/dev");
+	}
+	if(d == nil){
+		sys->fprint(sys->fildes(2), "tetris: Display.allocate failed: %r\n");
+		return;
+	}
+	f := Font.open(d, "*default*");
+	if(f == nil){
+		sys->fprint(sys->fildes(2), "tetris: Font.open failed: %r\n");
+		return;
+	}
+	kfd := openkbd();
+	if(kfd == nil)
+		return;
+	keyc := chan of int;
+	kpidc := chan of int;
+	spawn kbdreader(kfd, keyc, kpidc);
+	kbdpid := <-kpidc;
+
+	run(d, f, nil, keyc);
+
+	killpid(kbdpid);
+}
+
+run(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int)
+{
+	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
 	rand = load Rand Rand->PATH;
 	daytime = load Daytime Daytime->PATH;
 
-	if(draw == nil || rand == nil){
+	if(d == nil || f == nil || draw == nil || rand == nil){
 		sys->fprint(sys->fildes(2), "tetris: cannot load Draw/Rand: %r\n");
 		return;
 	}
@@ -130,30 +170,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	else
 		rand->init(sys->millisec());
 
-	if(ctxt != nil && ctxt.display != nil)
-		disp = ctxt.display;
-	else {
-		disp = Display.allocate(nil);
-		if(disp == nil)
-			disp = Display.allocate("/mnt/term/dev");
-	}
-	if(disp == nil){
-		sys->fprint(sys->fildes(2), "tetris: Display.allocate failed: %r\n");
-		return;
-	}
+	disp = d;
+	font = f;
 	img = disp.image;
 	img.flush(Draw->Flushoff);
-	font = Font.open(disp, "*default*");
-	initcolors();
-
-	kfd := openkbd();
-	if(kfd == nil)
-		return;
-
-	keyc := chan of int;
-	kpidc := chan of int;
-	spawn kbdreader(kfd, keyc, kpidc);
-	kbdpid := <-kpidc;
+	initcolors(pal);
 
 	tickc := chan of int;
 	stopc := chan of int;
@@ -218,7 +239,6 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	}
 
 	killpid(tpid);
-	killpid(kbdpid);
 	img.flush(Draw->Flushon);
 	cols = nil;
 	font = nil;
@@ -226,26 +246,48 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	disp = nil;
 }
 
-initcolors()
+initcolors(pal: array of ref Image)
 {
 	cols = array[16] of ref Image;
-	cols[C_BG]     = disp.color(int 16r0E1620FF);
-	cols[C_WELL]   = disp.color(int 16r060A10FF);
-	cols[C_BORDER] = disp.color(int 16r4080A0FF);
-	cols[C_PANEL]  = disp.color(int 16r162434FF);
-	cols[C_TEXT]   = disp.color(int 16rE0F4E8FF);
-	cols[C_HI]     = disp.color(int 16rFFD166FF);
-	cols[C_DIM]    = disp.color(int 16r80A0B0FF);
-	cols[C_GRID]   = disp.color(int 16r141E2AFF);
+	if(pal != nil){
+		cols[C_BG]     = pal[Hbgame->P_DARKBG];
+		cols[C_WELL]   = pal[Hbgame->P_BLACK];
+		cols[C_BORDER] = pal[Hbgame->P_SKY];
+		cols[C_PANEL]  = pal[Hbgame->P_NAVY];
+		cols[C_TEXT]   = pal[Hbgame->P_WHITE];
+		cols[C_HI]     = pal[Hbgame->P_YELLOW];
+		cols[C_DIM]    = pal[Hbgame->P_SILVER];
+		cols[C_GRID]   = pal[Hbgame->P_SLATE];
 
-	cols[C_RED]    = disp.color(int 16rFF4444FF);
-	cols[C_ORANGE] = disp.color(int 16rFF9922FF);
-	cols[C_YELLOW] = disp.color(int 16rFFEE33FF);
-	cols[C_GREEN]  = disp.color(int 16r33DD55FF);
-	cols[C_BLUE]   = disp.color(int 16r3388FFFF);
-	cols[C_CYAN]   = disp.color(int 16r33EEFFFF);
-	cols[C_VIOLET] = disp.color(int 16rCC66FFFF);
-	cols[C_WHITE]  = disp.color(int 16rFFFFFFFF);
+		cols[C_RED]    = pal[Hbgame->P_RED];
+		cols[C_ORANGE] = pal[Hbgame->P_ORANGE];
+		cols[C_YELLOW] = pal[Hbgame->P_YELLOW];
+		cols[C_GREEN]  = pal[Hbgame->P_GREEN];
+		cols[C_BLUE]   = pal[Hbgame->P_BLUE];
+		cols[C_CYAN]   = pal[Hbgame->P_CYAN];
+		cols[C_VIOLET] = pal[Hbgame->P_VIOLET];
+		cols[C_WHITE]  = pal[Hbgame->P_WHITE];
+		return;
+	}
+	r := Rect((0, 0), (1, 1));
+	ch := disp.image.chans;
+	cols[C_BG]     = disp.newimage(r, ch, 1, int 16r0E1620FF);
+	cols[C_WELL]   = disp.newimage(r, ch, 1, int 16r060A10FF);
+	cols[C_BORDER] = disp.newimage(r, ch, 1, int 16r4080A0FF);
+	cols[C_PANEL]  = disp.newimage(r, ch, 1, int 16r162434FF);
+	cols[C_TEXT]   = disp.newimage(r, ch, 1, int 16rE0F4E8FF);
+	cols[C_HI]     = disp.newimage(r, ch, 1, int 16rFFD166FF);
+	cols[C_DIM]    = disp.newimage(r, ch, 1, int 16r80A0B0FF);
+	cols[C_GRID]   = disp.newimage(r, ch, 1, int 16r141E2AFF);
+
+	cols[C_RED]    = disp.newimage(r, ch, 1, int 16rFF4444FF);
+	cols[C_ORANGE] = disp.newimage(r, ch, 1, int 16rFF9922FF);
+	cols[C_YELLOW] = disp.newimage(r, ch, 1, int 16rFFEE33FF);
+	cols[C_GREEN]  = disp.newimage(r, ch, 1, int 16r33DD55FF);
+	cols[C_BLUE]   = disp.newimage(r, ch, 1, int 16r3388FFFF);
+	cols[C_CYAN]   = disp.newimage(r, ch, 1, int 16r33EEFFFF);
+	cols[C_VIOLET] = disp.newimage(r, ch, 1, int 16rCC66FFFF);
+	cols[C_WHITE]  = disp.newimage(r, ch, 1, int 16rFFFFFFFF);
 }
 
 newgame()

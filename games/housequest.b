@@ -11,10 +11,12 @@ include "draw.m";
 	Display, Image, Font, Point, Rect: import draw;
 include "keyboard.m";
 	Up, Down, Left, Right, Esc: import Keyboard;
+include "hbgame.m";
 
 HouseQuest: module
 {
-	init: fn(ctxt: ref Draw->Context, argv: list of string);
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+	run:	fn(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int);
 };
 
 # Screen layout (220x176)
@@ -103,28 +105,53 @@ init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
-
 	if(draw == nil){
 		sys->fprint(sys->fildes(2), "housequest: cannot load Draw: %r\n");
 		return;
 	}
 
+	d: ref Display;
 	if(ctxt != nil && ctxt.display != nil)
-		disp = ctxt.display;
+		d = ctxt.display;
 	else {
-		disp = Display.allocate(nil);
-		if(disp == nil)
-			disp = Display.allocate("/mnt/term/dev");
+		d = Display.allocate(nil);
+		if(d == nil)
+			d = Display.allocate("/mnt/term/dev");
 	}
-	if(disp == nil){
+	if(d == nil){
 		sys->fprint(sys->fildes(2), "housequest: Display.allocate failed: %r\n");
 		return;
 	}
+	f := Font.open(d, "*default*");
+	if(f == nil){
+		sys->fprint(sys->fildes(2), "housequest: Font.open failed: %r\n");
+		return;
+	}
+	kfd := openkbd();
+	if(kfd == nil)
+		return;
+	keyc := chan of int;
+	kpidc := chan of int;
+	spawn kbdreader(kfd, keyc, kpidc);
+	kbdpid := <-kpidc;
 
+	run(d, f, nil, keyc);
+
+	killpid(kbdpid);
+}
+
+run(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int)
+{
+	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
+	if(d == nil || f == nil || draw == nil)
+		return;
+
+	disp = d;
+	font = f;
 	img = disp.image;
 	img.flush(Draw->Flushoff);
-	font = Font.open(disp, "*default*");
-	initcolors();
+	initcolors(pal);
 	buildhouse();
 
 	# Start in the Living Room (center of the house, on the green rug)
@@ -140,17 +167,6 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	nearDev = findneardevice();
 
 	drawall();
-
-	kfd := openkbd();
-	if(kfd == nil){
-		cleanup();
-		return;
-	}
-
-	keyc := chan of int;
-	kpidc := chan of int;
-	spawn kbdreader(kfd, keyc, kpidc);
-	kbdpid := <-kpidc;
 
 	for(;;){
 		ch := <-keyc;
@@ -184,7 +200,6 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		}
 	}
 
-	killpid(kbdpid);
 	cleanup();
 }
 
@@ -198,53 +213,86 @@ cleanup()
 	disp = nil;
 }
 
-initcolors()
+initcolors(pal: array of ref Image)
 {
+	if(pal == nil){
+		rgba := array[Hbgame->NPAL] of {
+			Hbgame->P_BLACK		=> int 16r0A0E14FF,
+			Hbgame->P_DARKBG	=> int 16r161E28FF,
+			Hbgame->P_HUD		=> int 16r1A1820FF,
+			Hbgame->P_SLATE		=> int 16r384858FF,
+			Hbgame->P_STEEL		=> int 16r687C8CFF,
+			Hbgame->P_SILVER	=> int 16rA8B8C4FF,
+			Hbgame->P_WHITE		=> int 16rF0F4F8FF,
+			Hbgame->P_RED		=> int 16rEE3333FF,
+			Hbgame->P_CRIMSON	=> int 16rB83844FF,
+			Hbgame->P_ORANGE	=> int 16rFF8822FF,
+			Hbgame->P_YELLOW	=> int 16rFFEE38FF,
+			Hbgame->P_GOLD		=> int 16rD4B878FF,
+			Hbgame->P_TAN		=> int 16rA88450FF,
+			Hbgame->P_WOOD		=> int 16r7C5430FF,
+			Hbgame->P_BROWN		=> int 16r4E3018FF,
+			Hbgame->P_SKIN		=> int 16rF8C890FF,
+			Hbgame->P_LIME		=> int 16r60FF78FF,
+			Hbgame->P_GREEN		=> int 16r28C048FF,
+			Hbgame->P_FOREST	=> int 16r386830FF,
+			Hbgame->P_CYAN		=> int 16r38E8F8FF,
+			Hbgame->P_SKY		=> int 16r60B4F0FF,
+			Hbgame->P_BLUE		=> int 16r3070D8FF,
+			Hbgame->P_NAVY		=> int 16r183454FF,
+			Hbgame->P_VIOLET	=> int 16rCC66FFFF,
+		};
+		pal = array[Hbgame->NPAL] of ref Image;
+		r := Rect((0, 0), (1, 1));
+		for(i := 0; i < Hbgame->NPAL; i++)
+			pal[i] = disp.newimage(r, disp.image.chans, 1, rgba[i]);
+	}
+
 	cols = array[NCOLS] of ref Image;
-	cols[C_HUD]        = disp.color(int 16r1A1416FF);
-	cols[C_HUDLINE]    = disp.color(int 16r504038FF);
-	cols[C_TEXT]       = disp.color(int 16rF4EFE8FF);
-	cols[C_HI]         = disp.color(int 16rFFD848FF);
-	cols[C_DIM]        = disp.color(int 16rA89888FF);
-	cols[C_HEART]      = disp.color(int 16rEE2233FF);
+	cols[C_HUD]        = pal[Hbgame->P_HUD];
+	cols[C_HUDLINE]    = pal[Hbgame->P_BROWN];
+	cols[C_TEXT]       = pal[Hbgame->P_WHITE];
+	cols[C_HI]         = pal[Hbgame->P_YELLOW];
+	cols[C_DIM]        = pal[Hbgame->P_SILVER];
+	cols[C_HEART]      = pal[Hbgame->P_RED];
 
 	# Link's House (ALttP) warm sandstone + wood trim palette
-	cols[C_WALLOUT]    = disp.color(int 16rD4B888FF);
-	cols[C_WALLMID]    = disp.color(int 16rA88858FF);
-	cols[C_WALLIN]     = disp.color(int 16r6E4828FF);
-	cols[C_WALLDARK]   = disp.color(int 16r3A2414FF);
-	cols[C_WINDOW]     = disp.color(int 16r66B8F0FF);
+	cols[C_WALLOUT]    = pal[Hbgame->P_GOLD];
+	cols[C_WALLMID]    = pal[Hbgame->P_TAN];
+	cols[C_WALLIN]     = pal[Hbgame->P_WOOD];
+	cols[C_WALLDARK]   = pal[Hbgame->P_BROWN];
+	cols[C_WINDOW]     = pal[Hbgame->P_SKY];
 
-	cols[C_WOOD1]      = disp.color(int 16r805836FF);
-	cols[C_WOOD2]      = disp.color(int 16r6C482AFF);
-	cols[C_TILE1]      = disp.color(int 16rB8C4C8FF);
-	cols[C_TILE2]      = disp.color(int 16r94A4ACFF);
-	cols[C_CONC1]      = disp.color(int 16r787C80FF);
-	cols[C_CONC2]      = disp.color(int 16r686C70FF);
+	cols[C_WOOD1]      = pal[Hbgame->P_WOOD];
+	cols[C_WOOD2]      = pal[Hbgame->P_BROWN];
+	cols[C_TILE1]      = pal[Hbgame->P_SILVER];
+	cols[C_TILE2]      = pal[Hbgame->P_STEEL];
+	cols[C_CONC1]      = pal[Hbgame->P_STEEL];
+	cols[C_CONC2]      = pal[Hbgame->P_SLATE];
 
-	cols[C_RUG1]       = disp.color(int 16r486C34FF);
-	cols[C_RUG2]       = disp.color(int 16rB8A848FF);
-	cols[C_FURN1]      = disp.color(int 16r9E7044FF);
-	cols[C_FURN2]      = disp.color(int 16r5C3A1EFF);
-	cols[C_BED]        = disp.color(int 16rC84048FF);
-	cols[C_PILLOW]     = disp.color(int 16rF0ECE4FF);
-	cols[C_PORC]       = disp.color(int 16rE0ECEEFF);
-	cols[C_METAL]      = disp.color(int 16r909CA8FF);
-	cols[C_CAR]        = disp.color(int 16r3468B8FF);
-	cols[C_FIRE1]      = disp.color(int 16rFF6618FF);
-	cols[C_FIRE2]      = disp.color(int 16rFFEE38FF);
+	cols[C_RUG1]       = pal[Hbgame->P_FOREST];
+	cols[C_RUG2]       = pal[Hbgame->P_GOLD];
+	cols[C_FURN1]      = pal[Hbgame->P_TAN];
+	cols[C_FURN2]      = pal[Hbgame->P_BROWN];
+	cols[C_BED]        = pal[Hbgame->P_CRIMSON];
+	cols[C_PILLOW]     = pal[Hbgame->P_WHITE];
+	cols[C_PORC]       = pal[Hbgame->P_WHITE];
+	cols[C_METAL]      = pal[Hbgame->P_SILVER];
+	cols[C_CAR]        = pal[Hbgame->P_BLUE];
+	cols[C_FIRE1]      = pal[Hbgame->P_ORANGE];
+	cols[C_FIRE2]      = pal[Hbgame->P_YELLOW];
 
-	cols[C_HERO_CAP]   = disp.color(int 16r28B838FF);
-	cols[C_HERO_TUNIC] = disp.color(int 16r48E058FF);
-	cols[C_HERO_SKIN]  = disp.color(int 16rF8C890FF);
-	cols[C_HERO_BOOT]  = disp.color(int 16r884818FF);
-	cols[C_SWORD]      = disp.color(int 16rE8F4FFFF);
+	cols[C_HERO_CAP]   = pal[Hbgame->P_FOREST];
+	cols[C_HERO_TUNIC] = pal[Hbgame->P_GREEN];
+	cols[C_HERO_SKIN]  = pal[Hbgame->P_SKIN];
+	cols[C_HERO_BOOT]  = pal[Hbgame->P_WOOD];
+	cols[C_SWORD]      = pal[Hbgame->P_WHITE];
 
-	cols[C_MAPVIS]     = disp.color(int 16r6888A8FF);
-	cols[C_MAPCUR]     = disp.color(int 16rFFEE38FF);
-	cols[C_MAPUNV]     = disp.color(int 16r30343CFF);
-	cols[C_ON]         = disp.color(int 16r44FF77FF);
-	cols[C_OFF]        = disp.color(int 16r884444FF);
+	cols[C_MAPVIS]     = pal[Hbgame->P_SKY];
+	cols[C_MAPCUR]     = pal[Hbgame->P_YELLOW];
+	cols[C_MAPUNV]     = pal[Hbgame->P_SLATE];
+	cols[C_ON]         = pal[Hbgame->P_LIME];
+	cols[C_OFF]        = pal[Hbgame->P_CRIMSON];
 }
 
 # Build all 16 rooms faithfully matching floorplan.png
@@ -528,6 +576,7 @@ buildhouse()
 	};
 
 	# Carve all doorways into each room's perimeter wall
+	(hasauto, nil) := sys->stat("/n/house");
 	for(i := 0; i < NROOMS; i++){
 		rm := rooms[i];
 		for(j := 0; j < len rm.doors; j++){
@@ -542,8 +591,10 @@ buildhouse()
 			}
 		}
 		# Attempt initial sync from mounted automation ctl files if any
-		for(j = 0; j < len rm.devs; j++)
-			readdevstate(rm.devs[j]);
+		if(hasauto >= 0){
+			for(j = 0; j < len rm.devs; j++)
+				readdevstate(rm.devs[j]);
+		}
 	}
 }
 

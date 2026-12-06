@@ -13,10 +13,12 @@ include "rand.m";
 	rand: Rand;
 include "daytime.m";
 	daytime: Daytime;
+include "hbgame.m";
 
 Snake: module
 {
-	init: fn(ctxt: ref Draw->Context, argv: list of string);
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+	run:	fn(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int);
 };
 
 DX: con 26;		# 26*8 = 208 px
@@ -44,10 +46,48 @@ init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
+	if(draw == nil){
+		sys->fprint(sys->fildes(2), "snake: cannot load Draw: %r\n");
+		return;
+	}
+	d: ref Display;
+	if(ctxt != nil && ctxt.display != nil)
+		d = ctxt.display;
+	else {
+		d = Display.allocate(nil);
+		if(d == nil)
+			d = Display.allocate("/mnt/term/dev");
+	}
+	if(d == nil){
+		sys->fprint(sys->fildes(2), "snake: Display.allocate failed: %r\n");
+		return;
+	}
+	f := Font.open(d, "*default*");
+	if(f == nil){
+		sys->fprint(sys->fildes(2), "snake: Font.open failed: %r\n");
+		return;
+	}
+	kfd := openkbd();
+	if(kfd == nil)
+		return;
+	keyc := chan of int;
+	kpidc := chan of int;
+	spawn kbdreader(kfd, keyc, kpidc);
+	kbdpid := <-kpidc;
+
+	run(d, f, nil, keyc);
+
+	killpid(kbdpid);
+}
+
+run(d: ref Draw->Display, f: ref Draw->Font, pal: array of ref Draw->Image, keyc: chan of int)
+{
+	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
 	rand = load Rand Rand->PATH;
 	daytime = load Daytime Daytime->PATH;
 
-	if(draw == nil || rand == nil){
+	if(d == nil || f == nil || draw == nil || rand == nil){
 		sys->fprint(sys->fildes(2), "snake: cannot load Draw/Rand: %r\n");
 		return;
 	}
@@ -57,30 +97,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	else
 		rand->init(sys->millisec());
 
-	if(ctxt != nil && ctxt.display != nil)
-		disp = ctxt.display;
-	else {
-		disp = Display.allocate(nil);
-		if(disp == nil)
-			disp = Display.allocate("/mnt/term/dev");
-	}
-	if(disp == nil){
-		sys->fprint(sys->fildes(2), "snake: Display.allocate failed: %r\n");
-		return;
-	}
+	disp = d;
+	font = f;
 	img = disp.image;
 	img.flush(Draw->Flushoff);
-	font = Font.open(disp, "*default*");
-	initcolors();
-
-	kfd := openkbd();
-	if(kfd == nil)
-		return;
-
-	keyc := chan of int;
-	kpidc := chan of int;
-	spawn kbdreader(kfd, keyc, kpidc);
-	kbdpid := <-kpidc;
+	initcolors(pal);
 
 	tickc := chan of int;
 	tpidc := chan of int;
@@ -126,7 +147,6 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	}
 
 	killpid(tpid);
-	killpid(kbdpid);
 	img.flush(Draw->Flushon);
 	cols = nil;
 	font = nil;
@@ -134,19 +154,34 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	disp = nil;
 }
 
-initcolors()
+initcolors(pal: array of ref Image)
 {
 	cols = array[10] of ref Image;
-	cols[C_BG]     = disp.color(int 16r0D1810FF);
-	cols[C_FIELD]  = disp.color(int 16r08120AFF);
-	cols[C_BORDER] = disp.color(int 16r30A058FF);
-	cols[C_HDR]    = disp.color(int 16r123020FF);
-	cols[C_TEXT]   = disp.color(int 16rE0F8E8FF);
-	cols[C_HI]     = disp.color(int 16rFFD166FF);
-	cols[C_HEAD]   = disp.color(int 16r70FF88FF);
-	cols[C_BODY]   = disp.color(int 16r20C058FF);
-	cols[C_FOOD]   = disp.color(int 16rFF4444FF);
-	cols[C_CRASH]  = disp.color(int 16rFFEE33FF);
+	if(pal != nil){
+		cols[C_BG]     = pal[Hbgame->P_DARKBG];
+		cols[C_FIELD]  = pal[Hbgame->P_BLACK];
+		cols[C_BORDER] = pal[Hbgame->P_GREEN];
+		cols[C_HDR]    = pal[Hbgame->P_FOREST];
+		cols[C_TEXT]   = pal[Hbgame->P_WHITE];
+		cols[C_HI]     = pal[Hbgame->P_YELLOW];
+		cols[C_HEAD]   = pal[Hbgame->P_LIME];
+		cols[C_BODY]   = pal[Hbgame->P_GREEN];
+		cols[C_FOOD]   = pal[Hbgame->P_RED];
+		cols[C_CRASH]  = pal[Hbgame->P_YELLOW];
+		return;
+	}
+	r := Rect((0, 0), (1, 1));
+	ch := disp.image.chans;
+	cols[C_BG]     = disp.newimage(r, ch, 1, int 16r0D1810FF);
+	cols[C_FIELD]  = disp.newimage(r, ch, 1, int 16r08120AFF);
+	cols[C_BORDER] = disp.newimage(r, ch, 1, int 16r30A058FF);
+	cols[C_HDR]    = disp.newimage(r, ch, 1, int 16r123020FF);
+	cols[C_TEXT]   = disp.newimage(r, ch, 1, int 16rE0F8E8FF);
+	cols[C_HI]     = disp.newimage(r, ch, 1, int 16rFFD166FF);
+	cols[C_HEAD]   = disp.newimage(r, ch, 1, int 16r70FF88FF);
+	cols[C_BODY]   = disp.newimage(r, ch, 1, int 16r20C058FF);
+	cols[C_FOOD]   = disp.newimage(r, ch, 1, int 16rFF4444FF);
+	cols[C_CRASH]  = disp.newimage(r, ch, 1, int 16rFFEE33FF);
 }
 
 newgame()
