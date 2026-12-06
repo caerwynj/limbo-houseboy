@@ -5,7 +5,7 @@ DISDIR=$INFERNO/dis
 
 all:V: install
 
-install:V: $DISDIR/hbmenu.dis $DISDIR/houseboy/tetris.dis $DISDIR/houseboy/snake.dis $DISDIR/houseboy/sweeper.dis
+install:V: $DISDIR/hbmenu.dis $DISDIR/houseboy/housequest.dis $DISDIR/houseboy/tetris.dis $DISDIR/houseboy/snake.dis $DISDIR/houseboy/sweeper.dis
 
 $DISDIR/hbmenu.dis: hbmenu.b
 	$LIMBO -I$MOD -o $target $prereq

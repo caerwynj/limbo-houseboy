@@ -48,6 +48,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	};
 
 	GAME_ITEMS = array[] of {
+		"HouseQuest",
 		"Tetris",
 		"Snake",
 		"Sweeper",
@@ -55,6 +56,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	};
 
 	GAME_PATHS = array[] of {
+		"/dis/houseboy/housequest.dis",
 		"/dis/houseboy/tetris.dis",
 		"/dis/houseboy/snake.dis",
 		"/dis/houseboy/sweeper.dis",
