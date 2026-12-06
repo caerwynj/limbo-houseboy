@@ -4,9 +4,7 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Display, Image, Font, Rect: import draw;
-include "tk.m";
-	tk: Tk;
+	Display, Image, Font, Point, Rect: import draw;
 include "hbgame.m";
 include "keyboard.m";
 include "daytime.m";
@@ -18,23 +16,27 @@ Hbmenu: module
 };
 
 MAXITEMS: con 6;
+HDRH: con 22;
+STATY: con 154;
+ROWY: con 25;
+ROWH: con 21;
 
 MENU_MAIN, MENU_GAMES: con iota;
 
 MAIN_ITEMS: array of string;
 GAME_ITEMS: array of string;
 GAME_PATHS: array of string;
-THEMES: array of array of string;
+# { bg, fg, hdrbg, hdrfg, selbg, selfg, statbg, statfg, line }
+THEMES: array of array of int;
 
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
-	tk = load Tk Tk->PATH;
 	daytime = load Daytime Daytime->PATH;
 
-	if(draw == nil || tk == nil){
-		sys->fprint(sys->fildes(2), "hbmenu: cannot load Draw/Tk: %r\n");
+	if(draw == nil){
+		sys->fprint(sys->fildes(2), "hbmenu: cannot load Draw: %r\n");
 		return;
 	}
 
@@ -62,11 +64,28 @@ init(nil: ref Draw->Context, nil: list of string)
 		"/dis/houseboy/sweeper.dis",
 	};
 
-	# { bg, fg, hdrbg, hdrfg, selbg, selfg, statbg, statfg }
 	THEMES = array[] of {
-		array[] of { "#101820", "#e0f8e8", "#0d3b66", "#ffffff", "#00c49a", "#000000", "#1b2a38", "#ffd166" },
-		array[] of { "#0f380f", "#9bbc0f", "#306230", "#9bbc0f", "#8bac0f", "#0f380f", "#306230", "#9bbc0f" },
-		array[] of { "#181020", "#f0e8ff", "#4a1c6b", "#ffffff", "#ff6b6b", "#000000", "#281838", "#ffe66d" },
+		array[] of {
+			Hbgame->P_DARKBG, Hbgame->P_WHITE,
+			Hbgame->P_NAVY,   Hbgame->P_WHITE,
+			Hbgame->P_CYAN,   Hbgame->P_BLACK,
+			Hbgame->P_HUD,    Hbgame->P_YELLOW,
+			Hbgame->P_SLATE,
+		},
+		array[] of {
+			Hbgame->P_BLACK,  Hbgame->P_LIME,
+			Hbgame->P_FOREST, Hbgame->P_LIME,
+			Hbgame->P_GREEN,  Hbgame->P_BLACK,
+			Hbgame->P_FOREST, Hbgame->P_YELLOW,
+			Hbgame->P_GREEN,
+		},
+		array[] of {
+			Hbgame->P_HUD,    Hbgame->P_WHITE,
+			Hbgame->P_VIOLET, Hbgame->P_BLACK,
+			Hbgame->P_ORANGE, Hbgame->P_BLACK,
+			Hbgame->P_NAVY,   Hbgame->P_YELLOW,
+			Hbgame->P_STEEL,
+		},
 	};
 
 	display := Display.allocate(nil);
@@ -77,44 +96,20 @@ init(nil: ref Draw->Context, nil: list of string)
 		return;
 	}
 
-	r := display.image.r;
-	w := r.dx();
-	h := r.dy();
+	img := display.image;
+	w := img.r.dx();
+	h := img.r.dy();
 
-	top := tk->toplevel(display, sys->sprint("-x 0 -y 0 -width %d -height %d -bd 0", w, h));
-	if(top == nil){
-		sys->fprint(sys->fildes(2), "hbmenu: tk->toplevel failed: %r\n");
+	# Allocate ONE Font and ONE 24-color CMAP8-native palette shared across
+	# hbmenu and all games (no Tk overhead -> ~25KB SRAM saved on RP2040).
+	font := Font.open(display, "*default*");
+	if(font == nil){
+		sys->fprint(sys->fildes(2), "hbmenu: Font.open failed: %r\n");
 		return;
 	}
-
-	wreqpidc := chan of int;
-	spawn wreqdrain(top, display, wreqpidc);
-	wreqpid := <-wreqpidc;
-
-	# Build compact 220x176 Tk layout
-	tkcmd(top, "frame .f -bd 0");
-	tkcmd(top, "label .f.hdr -text {HOUSEBOY MENU} -anchor w -padx 6 -pady 2");
-	tkcmd(top, "pack .f.hdr -fill x");
-
-	tkcmd(top, "frame .f.list -bd 0");
-	for(i := 0; i < MAXITEMS; i++){
-		tkcmd(top, sys->sprint("label .f.list.i%d -anchor w -padx 6 -pady 1", i));
-		tkcmd(top, sys->sprint("pack .f.list.i%d -fill x", i));
-	}
-	tkcmd(top, "pack .f.list -fill both -expand 1");
-
-	tkcmd(top, "label .f.stat -text {Up/Dn:Move  A/Start:OK} -anchor w -padx 6 -pady 3");
-	tkcmd(top, "pack .f.stat -fill x -side bottom");
-
-	tkcmd(top, "pack .f -fill both -expand 1");
-	tkcmd(top, "pack propagate . 0");
-	tkcmd(top, sys->sprint(". configure -width %d -height %d", w, h));
-
-	# Bind directly to display.image (zero 38.7KB offscreen image on Pico W)
-	err := tk->putimage(top, ".", display.image, nil);
-	if(err != nil){
-		sys->fprint(sys->fildes(2), "hbmenu: putimage failed: %s\n", err);
-		killpid(wreqpid);
+	pal := allocpal(display);
+	if(pal == nil){
+		sys->fprint(sys->fildes(2), "hbmenu: allocpal failed: %r\n");
 		return;
 	}
 
@@ -122,17 +117,14 @@ init(nil: ref Draw->Context, nil: list of string)
 	sel := 0;
 	theme := 0;
 	btntest := 0;
-	gamefont: ref Font;
-	gamepal: array of ref Image;
-	applytheme(top, theme, menu, sel);
-	tkcmd(top, "update");
+	status := "Up/Dn:Move  A/Start:OK";
+
+	drawmenu(img, font, pal, theme, menu, sel, status);
 
 	keyc := chan of int;
 	kfd := openkbd();
 	if(kfd == nil){
-		tkcmd(top, ".f.stat configure -text {No /dev/keyboard}");
-		tkcmd(top, "update");
-		killpid(wreqpid);
+		drawstatus(img, font, pal, theme, "No /dev/keyboard");
 		return;
 	}
 	kpidc := chan of int;
@@ -147,11 +139,11 @@ init(nil: ref Draw->Context, nil: list of string)
 		if(btntest){
 			if(ch == 'b' || ch == '\t' || ch == 'q' || ch == Keyboard->Esc){
 				btntest = 0;
-				setstatus(top, "Up/Dn:Move  A/Start:OK");
+				status = "Up/Dn:Move  A/Start:OK";
 			} else {
-				setstatus(top, "Key: " + keyname(ch) + "  (B=Back)");
+				status = "Key: " + keyname(ch) + "  (B=Back)";
 			}
-			tkcmd(top, "update");
+			drawstatus(img, font, pal, theme, status);
 			continue;
 		}
 
@@ -160,54 +152,56 @@ init(nil: ref Draw->Context, nil: list of string)
 
 		case ch {
 		Keyboard->Up or 'k' or 'w' =>
+			old := sel;
 			sel = (sel + nitems - 1) % nitems;
-			updateitems(top, theme, menu, sel);
-			setstatus(top, items[sel]);
+			status = items[sel];
+			updaterows(img, font, pal, theme, menu, old, sel, status);
 		Keyboard->Down or 'j' or 's' =>
+			old := sel;
 			sel = (sel + 1) % nitems;
-			updateitems(top, theme, menu, sel);
-			setstatus(top, items[sel]);
+			status = items[sel];
+			updaterows(img, font, pal, theme, menu, old, sel, status);
 		Keyboard->Left =>
 			if(menu == MENU_GAMES){
 				menu = MENU_MAIN;
 				sel = 0;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, "Up/Dn:Move  A/Start:OK");
+				status = "Up/Dn:Move  A/Start:OK";
 			} else {
 				theme = (theme + len THEMES - 1) % len THEMES;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, sys->sprint("Theme %d/%d", theme+1, len THEMES));
+				status = sys->sprint("Theme %d/%d", theme+1, len THEMES);
 			}
+			drawmenu(img, font, pal, theme, menu, sel, status);
 		Keyboard->Right =>
 			if(menu == MENU_MAIN && sel == 0){
 				menu = MENU_GAMES;
 				sel = 0;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, "A/Start:Play  Sel:Exit");
+				status = "A/Start:Play  Sel:Exit";
 			} else {
 				theme = (theme + 1) % len THEMES;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, sys->sprint("Theme %d/%d", theme+1, len THEMES));
+				status = sys->sprint("Theme %d/%d", theme+1, len THEMES);
 			}
+			drawmenu(img, font, pal, theme, menu, sel, status);
 		'\t' =>
 			if(menu == MENU_GAMES){
 				menu = MENU_MAIN;
 				sel = 0;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, "Up/Dn:Move  A/Start:OK");
+				status = "Up/Dn:Move  A/Start:OK";
+				drawmenu(img, font, pal, theme, menu, sel, status);
 			} else {
+				old := sel;
 				sel = (sel + 1) % nitems;
-				updateitems(top, theme, menu, sel);
-				setstatus(top, items[sel]);
+				status = items[sel];
+				updaterows(img, font, pal, theme, menu, old, sel, status);
 			}
 		'b' =>
 			if(menu == MENU_GAMES){
 				menu = MENU_MAIN;
 				sel = 0;
-				applytheme(top, theme, menu, sel);
-				setstatus(top, "Up/Dn:Move  A/Start:OK");
+				status = "Up/Dn:Move  A/Start:OK";
+				drawmenu(img, font, pal, theme, menu, sel, status);
 			} else {
-				setstatus(top, "Up/Dn:Move  A/Start:OK");
+				status = "Up/Dn:Move  A/Start:OK";
+				drawstatus(img, font, pal, theme, status);
 			}
 		'\n' or '\r' or 'a' or ' ' =>
 			if(menu == MENU_MAIN){
@@ -215,72 +209,56 @@ init(nil: ref Draw->Context, nil: list of string)
 				0 =>
 					menu = MENU_GAMES;
 					sel = 0;
-					applytheme(top, theme, menu, sel);
-					setstatus(top, "A/Start:Play  Sel:Exit");
+					status = "A/Start:Play  Sel:Exit";
+					drawmenu(img, font, pal, theme, menu, sel, status);
 				1 =>
-					setstatus(top, sysinfo(w, h));
+					status = sysinfo(w, h);
+					drawstatus(img, font, pal, theme, status);
 				2 =>
 					if(daytime != nil)
-						setstatus(top, shorttime(daytime->time()));
+						status = shorttime(daytime->time());
 					else
-						setstatus(top, "daytime unavailable");
+						status = "daytime unavailable";
+					drawstatus(img, font, pal, theme, status);
 				3 =>
 					btntest = 1;
-					setstatus(top, "Press any key (B=Back)");
+					status = "Press any key (B=Back)";
+					drawstatus(img, font, pal, theme, status);
 				4 =>
 					theme = (theme + 1) % len THEMES;
-					applytheme(top, theme, menu, sel);
-					setstatus(top, sys->sprint("Theme %d/%d", theme+1, len THEMES));
+					status = sys->sprint("Theme %d/%d", theme+1, len THEMES);
+					drawmenu(img, font, pal, theme, menu, sel, status);
 				5 =>
-					setstatus(top, "Bye!");
-					tkcmd(top, "update");
+					drawstatus(img, font, pal, theme, "Bye!");
 					killpid(kbdpid);
-					killpid(wreqpid);
 					return;
 				}
 			} else {
 				if(sel < len GAME_PATHS){
-					# Allocate shared font & 24-color palette ONCE for the whole session
-					gerr: string;
-					if(gamefont == nil){
-						gamefont = Font.open(display, "*default*");
-						if(gamefont == nil)
-							gerr = sys->sprint("Font err: %r");
-					}
-					if(gerr == nil && gamepal == nil){
-						gamepal = allocpal(display);
-						if(gamepal == nil)
-							gerr = sys->sprint("Pal err: %r");
-					}
-					if(gerr == nil)
-						gerr = launchgame(display, gamefont, gamepal, keyc, GAME_PATHS[sel]);
-					# Force full Tk redraw using the same persistent /dev/keyboard reader
-					tkcmd(top, ". configure -bg #000000");
-					tkcmd(top, ".f configure -bg #000000");
-					applytheme(top, theme, menu, sel);
+					drawstatus(img, font, pal, theme, "Loading " + GAME_ITEMS[sel] + "...");
+					gerr := launchgame(display, font, pal, keyc, GAME_PATHS[sel]);
 					if(gerr != nil)
-						setstatus(top, gerr);
+						status = gerr;
 					else
-						setstatus(top, "A/Start:Play  B:Back");
+						status = "A/Start:Play  B:Back";
+					drawmenu(img, font, pal, theme, menu, sel, status);
 				} else {
 					menu = MENU_MAIN;
 					sel = 0;
-					applytheme(top, theme, menu, sel);
-					setstatus(top, "Up/Dn:Move  A/Start:OK");
+					status = "Up/Dn:Move  A/Start:OK";
+					drawmenu(img, font, pal, theme, menu, sel, status);
 				}
 			}
 		'q' or Keyboard->Esc =>
 			killpid(kbdpid);
-			killpid(wreqpid);
 			return;
 		* =>
-			setstatus(top, "Key: " + keyname(ch));
+			status = "Key: " + keyname(ch);
+			drawstatus(img, font, pal, theme, status);
 		}
-		tkcmd(top, "update");
 	}
 
 	killpid(kbdpid);
-	killpid(wreqpid);
 }
 
 curitems(menu: int): array of string
@@ -288,6 +266,78 @@ curitems(menu: int): array of string
 	if(menu == MENU_GAMES)
 		return GAME_ITEMS;
 	return MAIN_ITEMS;
+}
+
+drawmenu(img: ref Image, font: ref Font, pal: array of ref Image, theme, menu, sel: int, status: string)
+{
+	th := THEMES[theme];
+	w := img.r.dx();
+	h := img.r.dy();
+
+	img.flush(Draw->Flushoff);
+	img.draw(img.r, pal[th[0]], nil, (0, 0));
+
+	# Header bar
+	hdr := "HOUSEBOY MENU";
+	if(menu == MENU_GAMES)
+		hdr = "HOUSEBOY / GAMES";
+	img.draw(Rect((0, 0), (w, HDRH-1)), pal[th[2]], nil, (0, 0));
+	img.draw(Rect((0, HDRH-1), (w, HDRH)), pal[th[8]], nil, (0, 0));
+	img.text((8, 4), pal[th[3]], (0, 0), font, hdr);
+
+	# Menu rows
+	items := curitems(menu);
+	for(i := 0; i < len items; i++)
+		drawrow(img, font, pal, th, i, items[i], i == sel);
+
+	# Status bar
+	img.draw(Rect((0, STATY), (w, STATY+1)), pal[th[8]], nil, (0, 0));
+	img.draw(Rect((0, STATY+1), (w, h)), pal[th[6]], nil, (0, 0));
+	img.text((8, STATY+4), pal[th[7]], (0, 0), font, status);
+
+	img.flush(Draw->Flushnow);
+}
+
+drawrow(img: ref Image, font: ref Font, pal: array of ref Image, th: array of int, idx: int, label: string, selected: int)
+{
+	w := img.r.dx();
+	ry := ROWY + idx * ROWH;
+	if(selected){
+		img.draw(Rect((4, ry), (w-4, ry+ROWH-2)), pal[th[4]], nil, (0, 0));
+		img.text((10, ry+3), pal[th[5]], (0, 0), font, "> " + label);
+	} else {
+		img.draw(Rect((4, ry), (w-4, ry+ROWH-2)), pal[th[0]], nil, (0, 0));
+		img.text((10, ry+3), pal[th[1]], (0, 0), font, "  " + label);
+	}
+}
+
+updaterows(img: ref Image, font: ref Font, pal: array of ref Image, theme, menu, oldsel, sel: int, status: string)
+{
+	th := THEMES[theme];
+	items := curitems(menu);
+	w := img.r.dx();
+	h := img.r.dy();
+
+	img.flush(Draw->Flushoff);
+	if(oldsel >= 0 && oldsel < len items)
+		drawrow(img, font, pal, th, oldsel, items[oldsel], 0);
+	if(sel >= 0 && sel < len items)
+		drawrow(img, font, pal, th, sel, items[sel], 1);
+	img.draw(Rect((0, STATY+1), (w, h)), pal[th[6]], nil, (0, 0));
+	img.text((8, STATY+4), pal[th[7]], (0, 0), font, status);
+	img.flush(Draw->Flushnow);
+}
+
+drawstatus(img: ref Image, font: ref Font, pal: array of ref Image, theme: int, status: string)
+{
+	th := THEMES[theme];
+	w := img.r.dx();
+	h := img.r.dy();
+
+	img.flush(Draw->Flushoff);
+	img.draw(Rect((0, STATY+1), (w, h)), pal[th[6]], nil, (0, 0));
+	img.text((8, STATY+4), pal[th[7]], (0, 0), font, status);
+	img.flush(Draw->Flushnow);
 }
 
 allocpal(disp: ref Display): array of ref Image
@@ -361,16 +411,6 @@ runchild(mod: Hbgame, display: ref Display, font: ref Font, pal: array of ref Im
 	done <-= err;
 }
 
-wreqdrain(top: ref Tk->Toplevel, display: ref Display, pidc: chan of int)
-{
-	pidc <-= sys->pctl(0, nil);
-	for(;;){
-		req := <-top.wreq;
-		if(len req >= 8 && req[0:8] == "!reshape")
-			tk->putimage(top, ".", display.image, nil);
-	}
-}
-
 openkbd(): ref Sys->FD
 {
 	fd := sys->open("/dev/keyboard", Sys->OREAD);
@@ -400,45 +440,6 @@ kbdreader(fd: ref Sys->FD, keyc, pidc: chan of int)
 			i -= nutf;
 		}
 	}
-}
-
-applytheme(top: ref Tk->Toplevel, theme, menu, sel: int)
-{
-	th := THEMES[theme];
-	hdr := "HOUSEBOY MENU";
-	if(menu == MENU_GAMES)
-		hdr = "HOUSEBOY / GAMES";
-	tkcmd(top, ". configure -bg " + th[0]);
-	tkcmd(top, ".f configure -bg " + th[0]);
-	tkcmd(top, ".f.list configure -bg " + th[0]);
-	tkcmd(top, ".f.hdr configure -text " + tk->quote(hdr) + " -bg " + th[2] + " -fg " + th[3]);
-	tkcmd(top, ".f.stat configure -bg " + th[6] + " -fg " + th[7]);
-	updateitems(top, theme, menu, sel);
-}
-
-updateitems(top: ref Tk->Toplevel, theme, menu, sel: int)
-{
-	th := THEMES[theme];
-	items := curitems(menu);
-	for(i := 0; i < MAXITEMS; i++){
-		if(i < len items){
-			if(i == sel){
-				tkcmd(top, sys->sprint(".f.list.i%d configure -text {> %s} -bg %s -fg %s",
-					i, items[i], th[4], th[5]));
-			} else {
-				tkcmd(top, sys->sprint(".f.list.i%d configure -text {  %s} -bg %s -fg %s",
-					i, items[i], th[0], th[1]));
-			}
-		} else {
-			tkcmd(top, sys->sprint(".f.list.i%d configure -text {} -bg %s -fg %s",
-				i, th[0], th[1]));
-		}
-	}
-}
-
-setstatus(top: ref Tk->Toplevel, msg: string)
-{
-	tkcmd(top, ".f.stat configure -text " + tk->quote(msg));
 }
 
 sysinfo(w, h: int): string
@@ -497,11 +498,4 @@ killpid(pid: int)
 	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "kill");
-}
-
-tkcmd(top: ref Tk->Toplevel, cmd: string)
-{
-	e := tk->cmd(top, cmd);
-	if(len e > 0 && e[0] == '!')
-		sys->fprint(sys->fildes(2), "hbmenu: tk %q -> %s\n", cmd, e);
 }
