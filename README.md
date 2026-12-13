@@ -3,7 +3,8 @@
 Limbo UI, games, and utilities adapted for the **HouseBoy** (Raspberry Pi Pico W Game Boy-style Inferno OS terminal: 220×176 landscape `CMAP8` LCD via `/dev/draw` + 8 buttons via `/dev/keyboard`, served over `rcpu`).
 
 ## Contents
-- `hbmenu.b` & `hbgame.m` — Pure-`Draw` launcher menu (`Games >`, `Clock`, `Stopwatch`, `System Info`, `Button Tester`, `Cycle Theme`, `Quit`) sharing one `*default*` font, one 24-color `CMAP8` palette, and one persistent `/dev/keyboard` reader across all apps
+- `hbmenu.b` & `hbgame.m` — Pure-`Draw` launcher menu (`Games >`, `HAL 9000`, `Clock`, `Stopwatch`, `System Info`, `Button Tester`, `Cycle Theme`, `Quit`) sharing one `*default*` font, one 24-color `CMAP8` palette, and one persistent `/dev/keyboard` reader across all apps
+- `games/hal.b` — HAL 9000 voice assistant prompt menu (`Network Status`, `Current Weather`, `Date & Time`, `System Status`, `Daily Briefing`, `Pod Bay Doors`) that imports an audio Pico W's 9P namespace (`tcp!127.0.0.1!17012`), queries `/home/caerwyn/.local/bin/hal-ask`, displays the reply on HouseBoy, and streams HAL 9000 Piper TTS (`22050 Hz` mono) to `/n/remote/audio`
 - `games/housequest.b` — Legend of Zelda-style 2D house floorplan dungeon explorer with 9P-ready home automation device hooks
 - `games/tetris.b` — Tetris (adapted from Inferno `/appl/wm/tetris.b`)
 - `games/snake.b` — Snake (adapted from Inferno `/appl/wm/snake.b`)

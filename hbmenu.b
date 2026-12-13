@@ -39,6 +39,7 @@ init(nil: ref Draw->Context, nil: list of string)
 
 	MAIN_ITEMS = array[] of {
 		"Games >",
+		"HAL 9000",
 		"Clock",
 		"Stopwatch",
 		"System Info",
@@ -235,29 +236,35 @@ init(nil: ref Draw->Context, nil: list of string)
 					status = "A/Start:Play  Sel:Exit";
 					drawmenu(img, font, pal, theme, menu, sel, topidx, status);
 				1 =>
+					drawstatus(img, font, pal, theme, "Loading HAL 9000...");
+					gerr := launchgame(display, font, pal, keyc, "/dis/houseboy/hal.dis");
+					if(gerr != nil) status = gerr;
+					else status = "Up/Dn:Move  A/Start:OK";
+					drawmenu(img, font, pal, theme, menu, sel, topidx, status);
+				2 =>
 					drawstatus(img, font, pal, theme, "Loading Clock...");
 					gerr := launchgame(display, font, pal, keyc, "/dis/houseboy/clock.dis");
 					if(gerr != nil) status = gerr;
 					else status = "Up/Dn:Move  A/Start:OK";
 					drawmenu(img, font, pal, theme, menu, sel, topidx, status);
-				2 =>
+				3 =>
 					drawstatus(img, font, pal, theme, "Loading Stopwatch...");
 					gerr := launchgame(display, font, pal, keyc, "/dis/houseboy/stopwatch.dis");
 					if(gerr != nil) status = gerr;
 					else status = "Up/Dn:Move  A/Start:OK";
 					drawmenu(img, font, pal, theme, menu, sel, topidx, status);
-				3 =>
+				4 =>
 					status = sysinfo(w, h);
 					drawstatus(img, font, pal, theme, status);
-				4 =>
+				5 =>
 					btntest = 1;
 					status = "Press any key (B=Back)";
 					drawstatus(img, font, pal, theme, status);
-				5 =>
+				6 =>
 					theme = (theme + 1) % len THEMES;
 					status = sys->sprint("Theme %d/%d", theme+1, len THEMES);
 					drawmenu(img, font, pal, theme, menu, sel, topidx, status);
-				6 =>
+				7 =>
 					drawstatus(img, font, pal, theme, "Bye!");
 					killpid(kbdpid);
 					return;

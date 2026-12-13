@@ -5,6 +5,7 @@ DISDIR=$INFERNO/dis
 
 GAMES=\
 	$DISDIR/houseboy/housequest.dis\
+	$DISDIR/houseboy/hal.dis\
 	$DISDIR/houseboy/tetris.dis\
 	$DISDIR/houseboy/snake.dis\
 	$DISDIR/houseboy/sweeper.dis\
