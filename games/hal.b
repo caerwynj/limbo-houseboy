@@ -2,11 +2,12 @@ implement Hbgame;
 
 # HAL 9000 Voice Assistant client for HouseBoy (220x176 CMAP8 LCD)
 #
-# Imports the breadboard Pico W's exported namespace over 9P (auto-published
-# by auxi/rstyxd on tcp!127.0.0.1!17012 when an audio device joins via rcpu),
-# queries the host AI helper (/home/caerwyn/.local/bin/hal-ask) in HAL 9000's
-# persona, displays the response on HouseBoy, and streams the text through
-# Piper TTS (HAL 9000 22050 Hz mono voice) straight to /n/remote/audio.
+# Imports an audio speaker service over 9P (discovered from /mnt/registry
+# with resource=audio and preferring entries with a speaker attribute, falling
+# back to auxi/rstyxd's tcp!127.0.0.1!17012 export), queries the host AI helper
+# (/home/caerwyn/.local/bin/hal-ask) in HAL 9000's persona, displays the
+# response on HouseBoy, and streams the text through Piper TTS (22050 Hz mono)
+# straight to /n/remote/audio.
 
 include "sys.m";
 	sys: Sys;
@@ -26,6 +27,7 @@ ROWY: con 26;
 ROWH: con 21;
 
 HAL_ADDR: con "tcp!127.0.0.1!17012";
+REG_ADDR: con "tcp!127.0.0.1!6675";
 HAL_ASK:  con "/home/caerwyn/.local/bin/hal-ask";
 PIPER:    con "/home/caerwyn/.local/bin/piper";
 
@@ -196,7 +198,7 @@ askworker(topic, replaytext: string, evc: chan of ref Ev, pidch: chan of int)
 	if(ctlfd != nil){
 		sys->fprint(ctlfd, "rate 22050\n");
 		sys->fprint(ctlfd, "chans 1\n");
-		sys->fprint(ctlfd, "vol 70\n");
+		sys->fprint(ctlfd, "vol 80\n");
 		ctlfd = nil;
 	}
 
@@ -215,25 +217,127 @@ ensurecmd()
 		sys->bind("#C", "/", Sys->MBEFORE);
 }
 
+readregindex(): string
+{
+	fd := sys->open("/mnt/registry/index", Sys->OREAD);
+	if(fd != nil)
+		return readall(fd);
+
+	# Fallback: dial local registry if /mnt/registry is not mounted in this ns
+	if(dial == nil)
+		return nil;
+	c := dial->dial(REG_ADDR, nil);
+	if(c == nil)
+		return nil;
+	if(sys->mount(c.dfd, nil, "/mnt/registry", Sys->MREPL, "") < 0)
+		return nil;
+	c = nil;
+	fd = sys->open("/mnt/registry/index", Sys->OREAD);
+	s: string;
+	if(fd != nil){
+		s = readall(fd);
+		fd = nil;
+	}
+	sys->unmount(nil, "/mnt/registry");
+	return s;
+}
+
+readall(fd: ref Sys->FD): string
+{
+	out := "";
+	buf := array[2048] of byte;
+	for(;;){
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		out += string buf[0:n];
+	}
+	return out;
+}
+
+# Discover an audio output service from the Inferno registry.
+# Prefers resource=audio entries that advertise a speaker attribute
+# (skipping mic-only nodes like the webcam), falling back to HAL_ADDR.
+findaudio(): (string, string)
+{
+	idx := readregindex();
+	bestaddr := "";
+	bestname := "";
+	bestscore := 0;
+
+	if(idx != nil && str != nil){
+		(nil, lines) := sys->tokenize(idx, "\n");
+		for(; lines != nil; lines = tl lines){
+			toks := str->unquoted(hd lines);
+			if(toks == nil)
+				continue;
+			addr := hd toks;
+			toks = tl toks;
+			is_audio := 0;
+			has_speaker := 0;
+			has_mic := 0;
+			sname := "audio";
+			while(toks != nil && tl toks != nil){
+				k := hd toks;
+				v := hd tl toks;
+				toks = tl tl toks;
+				if(k == "resource" && v == "audio")
+					is_audio = 1;
+				else if(k == "speaker" && v != nil && v != "none")
+					has_speaker = 1;
+				else if(k == "mic")
+					has_mic = 1;
+				else if(k == "sysname" && v != nil)
+					sname = v;
+			}
+			if(!is_audio)
+				continue;
+			score := 1;
+			if(has_speaker)
+				score = 3;
+			else if(!has_mic)
+				score = 2;
+			if(score > bestscore){
+				bestscore = score;
+				bestaddr = addr;
+				bestname = sname;
+			}
+		}
+	}
+
+	if(bestaddr != "")
+		return (bestaddr, bestname);
+	return (HAL_ADDR, "hal");
+}
+
 probehal(): (int, string)
 {
 	if(dial == nil)
 		return (0, "");
-	c := dial->dial(HAL_ADDR, nil);
+	(addr, peer) := findaudio();
+	c := dial->dial(addr, nil);
+	if(c == nil && addr != HAL_ADDR){
+		addr = HAL_ADDR;
+		peer = "hal";
+		c = dial->dial(addr, nil);
+	}
 	if(c == nil)
 		return (0, "");
 	# Quick check succeeds; close without mounting in main namespace
 	c = nil;
-	return (1, "hal");
+	return (1, peer);
 }
 
 mounthal(): (int, string, string, string)
 {
 	if(dial == nil)
 		return (0, nil, nil, "No Dial module");
-	c := dial->dial(HAL_ADDR, nil);
+	(addr, nil) := findaudio();
+	c := dial->dial(addr, nil);
+	if(c == nil && addr != HAL_ADDR)
+		c = dial->dial(HAL_ADDR, nil);
 	if(c == nil)
-		return (0, nil, nil, "HAL audio offline");
+		return (0, nil, nil, "Audio offline");
 	if(sys->mount(c.dfd, nil, "/n/remote", Sys->MREPL, "") < 0)
 		return (0, nil, nil, "9P mount failed");
 	c = nil;
